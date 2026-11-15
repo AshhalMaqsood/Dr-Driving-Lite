@@ -46,6 +46,8 @@ start:
 
         call set_palette
         call draw_background
+        call draw_trees
+        call draw_clouds
         call draw_road
         call draw_cars
 
@@ -181,7 +183,69 @@ draw_background:         ; 84 sky + 84 grass + 32 dashboard = 200 rows
         rep  stosb
         ret
 
+;========================================================
+draw_trees:
+        mov  si, tree_h    ; height of each tree
+        xor  bx, bx
+        mov  bp, 20      ; 20 cols 
+.t:     
+		lodsb
+        xor  ah, ah
+        mov  cx, ax
+        mov  dx, HORIZON
+        sub  dx, ax
+        push si
+        mov  si, 16
+        mov  al, TREES
+        call fill_rect
+        pop  si
+        add  bx, 16
+        dec  bp
+        jnz  .t
+        ret
 
+
+;=======================================================
+draw_cloud:
+        push bx					; bx= cols x
+        push dx					; dx = rows y
+        
+		mov  al, CLOUD
+        add  bx, 8
+        mov  si, 12
+        mov  cx, 3           ; 3 bars
+        call fill_rect
+        pop  dx
+        pop  bx
+        push bx
+        push dx
+        add  bx, 3
+        add  dx, 3
+        mov  si, 22
+        mov  cx, 3
+        call fill_rect
+        pop  dx
+        pop  bx
+        add  dx, 6
+        mov  si, 28
+        mov  cx, 3
+        call fill_rect
+        ret
+
+draw_clouds:
+        mov  bx, 60
+        mov  dx, 26
+        call draw_cloud
+        mov  bx, 205
+        mov  dx, 22
+        call draw_cloud
+        mov  bx, 262
+        mov  dx, 48
+        call draw_cloud
+        mov  bx, 120
+        mov  dx, 50
+        call draw_cloud
+        ret
 ;========================================================
 
 draw_road:   ; strats at row 84 ends at row 167
@@ -428,7 +492,9 @@ pal_end:
 grass_bands:  ; height(rows) of each 6 grass sections
         dw 8, 10, 12, 14, 16, 24    ; total =84 rows
 		
-
+tree_h:  ; ecah tree height
+        db 4, 6, 5, 7, 4, 3, 5, 6, 7, 5
+        db 4, 6, 3, 5, 6, 4, 5, 7, 6, 4
 		
 cars: 
 ; 			x,   y,   width, height, colour
