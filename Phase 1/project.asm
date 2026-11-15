@@ -1,0 +1,437 @@
+
+; ============================================================
+[org 0x100]
+
+; colour numbers (0-15) default VGA colours
+BLACK   equ 0
+RED     equ 4
+LGRAY   equ 7
+DGRAY   equ 8
+GREEN   equ 10
+YELLOW  equ 14
+WHITE   equ 15
+; custom colours
+ORANGE    equ 16
+SKY1      equ 20
+SKY2      equ 21
+SKY3      equ 22
+SKY4      equ 23
+GRASS1    equ 24
+GRASS2    equ 25
+TREES     equ 26
+ROAD      equ 27
+DASH      equ 29
+DASH_LT   equ 30
+DASH_DK   equ 31
+CBLUE     equ 32
+CCYAN     equ 33
+FUELG     equ 34
+FUELG2    equ 35
+DIGIT     equ 36
+CLOUD     equ 37
+ROAD_DK   equ 38
+
+
+ROADBASE equ 12	  ; initial width of road (smaller)
+HORIZON equ 84    ; total sky rows & road start at row 84 
+DASHTOP equ 168		; dashboard starts / road end at row 167
+
+start:
+        mov  ax, 0013h			; set vga 13h mode
+        int  10h
+		
+        mov  ax, 0A000h
+        mov  es, ax
+        cld
+
+        call set_palette
+        call draw_background
+        call draw_road
+        call draw_cars
+
+        mov  ah, 0      ; wait for a key
+        int  16h
+
+        mov  ax, 0003h   ; switch back to standard text mode
+        int  10h
+		
+        mov  ax, 4C00h
+        int  21h
+
+
+
+;===================================================
+
+hline:	; draw one horizontal line
+
+        push cx			; bx = col x
+        push di			; dx = row y
+        mov  di, dx		; si = length of line
+						; al = color to print on that line
+        
+		
+		shl  di, 8    ; row*360 is done by doing   shl 8+ shl4 = [multiply by 16] + [multiply by 2]
+        mov  cx, dx
+		
+        shl  cx, 6
+        add  di, cx  
+		
+        add  di, bx   ; add cols
+					 
+        mov  cx, si   
+        rep  stosb
+        pop  di
+        pop  cx
+        ret
+
+;===============================================================
+fill_rect:   ; draw a filled rectangle
+
+.row:   call hline        ; al = colour
+        inc  dx				; bx = starting col x
+        loop .row			; dx = starting row y
+        ret                 ; si = width of rect
+							; cx = height of rect
+							
+							
+;=======================================================
+plot_pixel:    ; draw a single pixel (in a single cell)
+
+        cmp  cx, 320		; al= colour
+        jae  .out			; cx = cols x
+        cmp  dx, 200  		; dx = row y
+        jae  .out
+		
+        push di
+        push bx
+		
+        mov  di, dx    ; di = rows*360 + cols
+        shl  di, 8
+        mov  bx, dx
+        shl  bx, 6
+        add  di, bx
+        add  di, cx
+        mov  [es:di], al
+        pop  bx
+        pop  di
+		
+.out:   ret
+
+
+;================================================
+set_palette:   ; create custom colours
+
+        mov  si, pal_table
+		
+        mov  cx, (pal_end - pal_table) / 4  ; as each colour is 4 bytes  cx= 19
+
+.next:  mov  dx, 3C8h   ; port 3C8h selects which palette colour to chaange
+        lodsb
+        out  dx, al
+		
+        inc  dx     ; 3C8h+1 = 3C9h port recieves RGB intensity
+		
+        ; sending rgb values
+		lodsb
+        out  dx, al
+        lodsb
+        out  dx, al
+        lodsb
+        out  dx, al
+		
+        loop .next
+        ret
+
+;============================================================
+draw_background:         ; 84 sky + 84 grass + 32 dashboard = 200 rows
+        xor  di, di
+
+; sky
+        mov  al, SKY1   	; al=sky colour 1
+        mov  bp, 4  		; 4 colour shades
+		
+.sky:   ; first 21*4 = 84 rows
+		mov  cx, 21*320		; each shade goes for 21 rows
+        rep  stosb
+        inc  al			; next shade
+        dec  bp
+        jnz  .sky
+
+; grass
+        mov  si, grass_bands
+        mov  bp, 6             ; 6 grass sections
+        mov  bl, GRASS1     ; section 1 colour
+.grass: 
+		lodsw     ; ax= height of that section(no of rows)
+        mov  cx, 320        
+        mul  cx      ; height*320
+        mov  cx, ax
+		
+        mov  al, bl    ; al= section colour
+        rep  stosb
+        
+		xor  bl, GRASS1 ^ GRASS2    ; alternating colour change bw 2 grass shades
+									; ^ = bitwise xor
+		dec  bp
+        jnz  .grass
+
+; dashboard:            rows 168-199
+        mov  al, DASH
+        mov  cx, 32*320   ; 32 rows of dashboard
+        rep  stosb
+        ret
+
+
+;========================================================
+
+draw_road:   ; strats at row 84 ends at row 167
+
+        mov  dx, HORIZON ; 84
+.row:
+        mov  ax, dx
+        sub  ax, HORIZON
+        mov  [dyv], ax      ; dyv = count how much far the current row is from starting row 84
+        
+		; width
+		mov  bx, ax
+        shr  bx, 1
+        mov  si, ax
+        shr  si, 2
+        add  ax, bx
+        add  ax, si
+        add  ax, ROADBASE
+        mov  [rw], ax
+
+        mov  ax, [dyv]
+        shr  ax, 5
+        inc  ax
+        mov  [thk], ax
+
+        ; road inner body
+        mov  al, ROAD
+        mov  bx, 160
+        sub  bx, [rw]
+        mov  si, [rw]
+        shl  si, 1
+        inc  si
+        call hline
+
+        ; white edge lines left, right
+        mov  bx, 160
+        sub  bx, [rw]
+        mov  si, [thk]
+        mov  al, WHITE
+        call hline
+        mov  bx, 160
+        add  bx, [rw]
+        sub  bx, [thk]
+        inc  bx
+        mov  si, [thk]
+        mov  al, WHITE
+        call hline
+
+        ; lane dividers
+        mov  ax, [dyv]
+        cmp  ax, 28
+        jae  .persp
+        test al, 2
+        jnz  .skip
+        jmp  .lane
+.persp:
+        mov  bx, ax
+        push dx
+        mov  ax, 8192
+        xor  dx, dx
+        div  bx
+        pop  dx
+        test ax, 16
+        jnz  .skip
+.lane:
+        mov  ax, [rw]
+        mov  bl, 3
+        div  bl
+        xor  ah, ah
+        mov  [lw], ax
+        mov  bx, 160
+        sub  bx, [lw]
+        mov  si, [thk]
+        mov  al, WHITE
+        call hline
+        mov  bx, 160
+        add  bx, [lw]
+        mov  si, [thk]
+        mov  al, WHITE
+        call hline
+.skip:
+        inc  dx
+        cmp  dx, DASHTOP
+        jb   .row
+        ret
+
+;=============================================
+draw_cars:
+        mov  di, cars
+        mov  bp, 3
+.next:
+        mov  ax, [di]
+        mov  [car_x], ax
+        mov  ax, [di+2]
+        mov  [car_y], ax
+        mov  ax, [di+4]
+        mov  [car_w], ax
+        mov  ax, [di+6]
+        mov  [car_h], ax
+        mov  ax, [di+8]
+        mov  [car_c], ax
+        call draw_one_car
+        add  di, 10
+        dec  bp
+        jnz  .next
+        ret
+
+;============================================
+draw_one_car:
+        mov  ax, [car_h]
+        xor  dx, dx
+        mov  bx, 3
+        div  bx
+        mov  [car_t], ax
+
+        ; shadow on the road
+        mov  al, ROAD_DK
+        mov  bx, [car_x]
+        dec  bx
+        mov  dx, [car_y]
+        add  dx, [car_h]
+        mov  si, [car_w]
+        add  si, 2
+        mov  cx, 2
+        call fill_rect
+
+        ; lower body
+        mov  al, [car_c]
+        mov  bx, [car_x]
+        mov  dx, [car_y]
+        add  dx, [car_t]
+        mov  si, [car_w]
+        mov  cx, [car_h]
+        sub  cx, [car_t]
+        call fill_rect
+
+        ; cabin (roof part)
+        mov  al, [car_c]
+        mov  bx, [car_x]
+        add  bx, 2
+        mov  dx, [car_y]
+        mov  si, [car_w]
+        sub  si, 4
+        mov  cx, [car_t]
+        inc  cx
+        call fill_rect
+
+        ; rear window (black)
+        mov  al, BLACK
+        mov  bx, [car_x]
+        add  bx, 3
+        mov  dx, [car_y]
+        inc  dx
+        mov  si, [car_w]
+        sub  si, 6
+        mov  cx, [car_t]
+        dec  cx
+        call fill_rect
+
+        ; left tail light (red)
+        mov  al, RED
+        mov  bx, [car_x]
+        mov  dx, [car_y]
+        add  dx, [car_t]
+        inc  dx
+        mov  si, 3
+        mov  cx, 2
+        call fill_rect
+
+        ; right tail light (red)
+        mov  al, RED
+        mov  bx, [car_x]
+        add  bx, [car_w]
+        sub  bx, 3
+        mov  dx, [car_y]
+        add  dx, [car_t]
+        inc  dx
+        mov  si, 3
+        mov  cx, 2
+        call fill_rect
+
+        ; left tyre
+        mov  al, DGRAY
+        mov  bx, [car_x]
+        inc  bx
+        mov  dx, [car_y]
+        add  dx, [car_h]
+        mov  si, 2
+        mov  cx, 1
+        call fill_rect
+
+        ; right tyre
+        mov  al, DGRAY
+        mov  bx, [car_x]
+        add  bx, [car_w]
+        sub  bx, 3
+        mov  dx, [car_y]
+        add  dx, [car_h]
+        mov  si, 2
+        mov  cx, 1
+        call fill_rect
+
+        ret
+
+; ============================================================
+; data
+
+rw      dw 0
+lw      dw 0
+dyv     dw 0
+thk     dw 0
+car_x   dw 0
+car_y   dw 0
+car_w   dw 0
+car_h   dw 0
+car_c   dw 0
+car_t   dw 0
+
+
+pal_table:
+; 	  colour number,   R,  G,  B  (0-63)
+        db ORANGE,    63, 33,  4    
+        db SKY1,      16, 38, 62
+        db SKY2,      24, 46, 63
+        db SKY3,      34, 53, 63
+        db SKY4,      46, 59, 63
+        db GRASS1,    22, 40, 14
+        db GRASS2,    17, 33, 11
+        db TREES,     10, 26, 12
+        db ROAD,      26, 26, 30
+        db DASH,      14, 14, 20
+        db DASH_LT,   30, 30, 38
+        db DASH_DK,    6,  6, 10
+        db CBLUE,      8, 18, 56
+        db CCYAN,      6, 48, 52
+        db FUELG,     22, 60, 26
+        db FUELG2,     8, 42, 14
+        db DIGIT,     63, 52,  6
+        db CLOUD,     62, 63, 63
+        db ROAD_DK,   15, 15, 19
+pal_end:
+
+
+grass_bands:  ; height(rows) of each 6 grass sections
+        dw 8, 10, 12, 14, 16, 24    ; total =84 rows
+		
+
+		
+cars: 
+; 			x,   y,   width, height, colour
+        dw 175,   93,    7,    6,    CCYAN
+        dw 128,  100,   12,    9,    CBLUE
+        dw 199,  120,   22,   15,    LGRAY
