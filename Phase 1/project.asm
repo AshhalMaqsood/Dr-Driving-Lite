@@ -55,6 +55,11 @@ start:
         call draw_hud_panel
         call draw_time_bar
 
+		call draw_speed_box
+        call draw_fuel_bar
+        call draw_wheel
+        call draw_texts    
+		
         mov  ah, 0      ; wait for a key
         int  16h
 
@@ -606,6 +611,191 @@ draw_time_bar:
         call fill_rect
         ret
 
+;====================================================
+draw_speed_box:
+        mov  al, LGRAY          ; border
+        mov  bx, 92
+        mov  dx, 172
+        mov  si, 72
+        mov  cx, 20
+        call fill_rect
+        mov  al, BLACK          ; inside
+        mov  bx, 93
+        mov  dx, 173
+        mov  si, 70
+        mov  cx, 18
+        call fill_rect
+
+        mov  al, 0              ; "078"
+        mov  ah, DIGIT
+        mov  bx, 108
+        mov  dx, 174
+        call draw_digit
+        mov  al, 7
+        mov  ah, DIGIT
+        mov  bx, 122
+        mov  dx, 174
+        call draw_digit
+        mov  al, 8
+        mov  ah, DIGIT
+        mov  bx, 136
+        mov  dx, 174
+        call draw_digit
+        ret
+
+;=======================================================
+draw_fuel_bar:
+        mov  al, LGRAY
+        mov  bx, 172
+        mov  dx, 178
+        mov  si, 62
+        mov  cx, 11
+        call fill_rect
+        mov  al, BLACK
+        mov  bx, 173
+        mov  dx, 179
+        mov  si, 60
+        mov  cx, 9
+        call fill_rect
+        mov  al, FUELG          ; half of 60 = 30 px, light top part
+        mov  bx, 173
+        mov  dx, 179
+        mov  si, 30
+        mov  cx, 4
+        call fill_rect
+        mov  al, FUELG2         ; darker lower part
+        mov  bx, 173
+        mov  dx, 183
+        mov  si, 30
+        mov  cx, 5
+        call fill_rect
+		
+        ; tick marks under the bar: E, half, F
+        mov  al, LGRAY
+        mov  bx, 173
+        mov  dx, 189
+        mov  si, 1
+        mov  cx, 2
+        call fill_rect
+        mov  al, LGRAY
+        mov  bx, 203
+        mov  dx, 189
+        mov  si, 1
+        mov  cx, 2
+        call fill_rect
+        mov  al, LGRAY
+        mov  bx, 232
+        mov  dx, 189
+        mov  si, 1
+        mov  cx, 2
+        call fill_rect
+        ret
+
+;=====================================================
+draw_wheel:
+        mov  al, BLACK          ; left spoke
+        mov  bx, 270
+        mov  dx, 168
+        mov  si, 24
+        mov  cx, 5
+        call fill_rect
+        mov  al, BLACK          ; lower spoke
+        mov  bx, 298
+        mov  dx, 172
+        mov  si, 5
+        mov  cx, 28
+        call fill_rect
+
+        mov  bp, 132            ; bp= y (170-38)
+.y:
+        mov  ax, bp
+        sub  ax, 170
+        imul ax
+        mov  [ysq], ax
+        mov  cx, 262            ; cx = x (300-38)
+.x:
+        mov  ax, cx
+        sub  ax, 300
+        imul ax
+        add  ax, [ysq]
+        cmp  ax, 1444
+        ja   .next              ; outside the wheel
+        cmp  ax, 1089
+        jae  .rim
+        cmp  ax, 900
+        jae  .grip
+        cmp  ax, 49
+        ja   .next              ; empty space between ring and hub
+        cmp  ax, 36
+        jae  .hubedge
+        mov  al, LGRAY          ; hub
+        jmp  .plot
+.hubedge:
+        mov  al, DGRAY
+        jmp  .plot
+.grip:
+        mov  al, DGRAY
+        jmp  .plot
+.rim:
+        mov  al, BLACK
+.plot:
+        mov  dx, bp
+        call plot_pixel
+.next:
+        inc  cx
+        cmp  cx, 338
+        jbe  .x
+        inc  bp
+        cmp  bp, 208
+        jbe  .y
+        ret
+
+;==================================================
+draw_texts:
+        mov  dh, 0              ; Dist line
+        mov  dl, 4
+        mov  bl, WHITE
+        mov  si, s_dist
+        call print_at
+
+        mov  dh, 1              ; Score
+        mov  dl, 4
+        mov  bl, YELLOW
+        mov  si, s_score
+        call print_at
+
+        mov  dh, 1              ; Time
+        mov  dl, 0
+        mov  bl, YELLOW
+        mov  si, s_time
+        call print_at
+
+        mov  dh, 24             ; km/h
+        mov  dl, 14
+        mov  bl, LGRAY
+        mov  si, s_kmh
+        call print_at
+
+        mov  dh, 21             ; fuel
+        mov  dl, 22
+        mov  bl, WHITE
+        mov  si, s_fuel
+        call print_at
+
+        mov  dh, 24             ; E
+        mov  dl, 21
+        mov  bl, WHITE
+        mov  si, s_e
+        call print_at
+
+        mov  dh, 24             ; F
+        mov  dl, 28
+        mov  bl, WHITE
+        mov  si, s_f
+        call print_at
+        ret
+		
+		
 
 ; ============================================================
 ; data
@@ -625,6 +815,8 @@ dg_x    dw 0                    ; draw_digit work area
 dg_y    dw 0
 dg_c    db 0
 dg_m    db 0
+
+ysq     dw 0 
 
 pal_table:
 ; 	  colour number,   R,  G,  B  (0-63)
@@ -676,3 +868,11 @@ seg_rects:
         db 0,  8, 2, 7          ; e  lower left
         db 0,  1, 2, 7          ; f  upper left
         db 1,  7, 8, 2          ; g  middle
+		
+s_dist  db 'DIST 420 / 1000 m', 0
+s_score db 'SCORE 4703', 0
+s_time  db 'Time', 0
+s_kmh   db 'km/h', 0
+s_fuel  db 'FUEL', 0
+s_e     db 'E', 0
+s_f     db 'F', 0
