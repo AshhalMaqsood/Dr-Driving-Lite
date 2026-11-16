@@ -1,4 +1,3 @@
-
 ; ============================================================
 [org 0x100]
 
@@ -50,6 +49,11 @@ start:
         call draw_clouds
         call draw_road
         call draw_cars
+		
+		call draw_bonnet
+        call draw_vents
+        call draw_hud_panel
+        call draw_time_bar
 
         mov  ah, 0      ; wait for a key
         int  16h
@@ -119,7 +123,67 @@ plot_pixel:    ; draw a single pixel (in a single cell)
 		
 .out:   ret
 
+;=================================================
+draw_digit:
+        push ax
+        push bx
+        push cx
+        push dx
+        push si
+        push di
+        mov  [dg_x], bx
+        mov  [dg_y], dx
+        mov  [dg_c], ah
+        xor  ah, ah
+        mov  si, ax
+        mov  al, [seg_masks+si] ; which segments this digit uses
+        mov  [dg_m], al
+        mov  si, seg_rects
+        mov  di, 7              ; 7 segments
+.seg:
+        shr  byte [dg_m], 1     ; lowest bit into carry
+        jnc  .next              ; segment is off
+        mov  bx, [dg_x]
+        xor  ah, ah
+        mov  al, [si]           ; x cols
+        add  bx, ax
+        mov  dx, [dg_y]
+        mov  al, [si+1]        ; y rows
+        add  dx, ax
+        mov  al, [si+3]         ; height
+        mov  cx, ax
+        mov  al, [si+2]        ; width
+        push si
+        mov  si, ax
+        mov  al, [dg_c]
+        call fill_rect
+        pop  si
+.next:  
+		add  si, 4
+        dec  di
+        jnz  .seg
+        pop  di
+        pop  si
+        pop  dx
+        pop  cx
+        pop  bx
+        pop  ax
+        ret
 
+;===============================================
+print_at:
+        mov  ah, 2              ; set cursor position
+        mov  bh, 0
+        int  10h
+.next:  lodsb                   ; al = next cahr
+        cmp  al, 0
+        je   .done
+        mov  ah, 0Eh 
+        mov  bh, 0
+        int  10h
+        jmp  .next
+.done:  ret
+		
 ;================================================
 set_palette:   ; create custom colours
 
@@ -449,6 +513,99 @@ draw_one_car:
         call fill_rect
 
         ret
+		
+		
+;======================================================================
+draw_bonnet:
+        xor  cx, cx             ; cx = x
+.col:
+        mov  ax, cx
+        sub  ax, 160
+        jns  .pos
+        neg  ax               
+.pos:
+        mul  ax                
+        mov  bx, 1280
+        div  bx                
+        add  ax, 148            ; top row
+        cmp  ax, DASHTOP
+        jb   .ok
+        mov  ax, DASHTOP-1
+.ok:    mov  di, ax
+        shl  di, 8
+        mov  bx, ax
+        shl  bx, 6
+        add  di, bx
+        add  di, cx            
+        mov  bx, DASHTOP
+        sub  bx, ax            
+.row:
+        mov  byte [es:di], ORANGE
+        add  di, 320            ; next row down
+        dec  bx
+        jnz  .row
+        inc  cx
+        cmp  cx, 320
+        jb   .col
+        ret
+
+;==================================================
+; 4 dashboard line
+draw_vents:
+        mov  dx, 176
+        mov  bp, 4
+.v:     mov  al, DASH_LT
+        mov  bx, 12
+        mov  si, 56
+        call hline
+        add  dx, 5
+        dec  bp
+        jnz  .v
+        ret
+
+;=================================================
+draw_hud_panel:
+        mov  al, DASH_DK
+        xor  bx, bx
+        xor  dx, dx
+        mov  si, 172
+        mov  cx, 17
+        call fill_rect
+        mov  al, DASH_LT    
+        xor  bx, bx
+        mov  dx, 17
+        mov  si, 172
+        call hline
+        ret
+
+;===================================================
+draw_time_bar:
+        mov  al, DGRAY          ; frame
+        mov  bx, 7
+        mov  dx, 21
+        mov  si, 8
+        mov  cx, 120
+        call fill_rect
+        mov  al, BLACK          ; empty part
+        mov  bx, 8
+        mov  dx, 22
+        mov  si, 6
+        mov  cx, 118
+        call fill_rect
+        mov  al, RED            ; 2/3 of the bar is still full
+        mov  bx, 8
+        mov  dx, 60
+        mov  si, 6
+        mov  cx, 80
+        call fill_rect
+        mov  al, WHITE          ;  marker at the top of the red part
+        mov  bx, 7
+        mov  dx, 59
+        mov  si, 8
+        mov  cx, 1
+        call fill_rect
+        ret
+
 
 ; ============================================================
 ; data
@@ -464,6 +621,10 @@ car_h   dw 0
 car_c   dw 0
 car_t   dw 0
 
+dg_x    dw 0                    ; draw_digit work area
+dg_y    dw 0
+dg_c    db 0
+dg_m    db 0
 
 pal_table:
 ; 	  colour number,   R,  G,  B  (0-63)
@@ -501,3 +662,17 @@ cars:
         dw 175,   93,    7,    6,    CCYAN
         dw 128,  100,   12,    9,    CBLUE
         dw 199,  120,   22,   15,    LGRAY
+		
+; 7-segment data
+seg_masks:
+        db 3Fh, 06h, 5Bh, 4Fh, 66h, 6Dh, 7Dh, 07h, 7Fh, 6Fh
+		
+seg_rects:
+;   		x , y , width, height
+        db 1,  0, 8, 2          ; a  top
+        db 8,  1, 2, 7          ; b  upper right
+        db 8,  8, 2, 7          ; c  lower right
+        db 1, 14, 8, 2          ; d  bottom
+        db 0,  8, 2, 7          ; e  lower left
+        db 0,  1, 2, 7          ; f  upper left
+        db 1,  7, 8, 2          ; g  middle
