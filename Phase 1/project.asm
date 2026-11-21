@@ -821,7 +821,45 @@ init_phase2:
         mov  ax, cs
         add  ax, 1000h
         mov  [back_seg], ax
+        add  ax, 1000h
+        mov  [wheel_seg], ax
         mov  es, [back_seg]     ; es=back buffer for all drawing
+        call make_wheel
+        ret
+
+;============================================
+make_wheel:
+        push es
+        mov  es, [wheel_seg]
+        xor  di, di
+        mov  al, KEYC
+        mov  cx, 64000
+        rep  stosb
+        call draw_wheel
+        pop  es
+        ret
+
+
+;====================================================
+blit_wheel:            ;copy visible part of the wheel
+        push ds
+        mov  ax, [wheel_seg]
+        mov  ds, ax
+        mov  si, 132*320+262
+        mov  di, 132*320+262
+        mov  bx, 68             ; visible rows
+.row:   mov  cx, 58             ; visible columns
+.px:    lodsb
+        cmp  al, KEYC
+        je   .skip
+        mov  [es:di], al
+.skip:  inc  di
+        loop .px
+        add  si, 320-58
+        add  di, 320-58
+        dec  bx
+        jnz  .row
+        pop  ds
         ret
 
 ;===================================================
@@ -839,7 +877,7 @@ render_scene:
 
         call draw_speed_box
         call draw_fuel_bar
-        call draw_wheel
+        call blit_wheel
         call draw_texts
         ret
 
@@ -1070,4 +1108,5 @@ txt_c   db 0
 numbuf  db 0, 0, 0, 0, 0, 0
 font_off dw 0
 font_seg dw 0
-back_seg dw 0
+back_seg dw 0 
+wheel_seg dw 0
