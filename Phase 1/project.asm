@@ -35,6 +35,9 @@ ROADBASE equ 12	  ; initial width of road (smaller)
 HORIZON equ 84    ; total sky rows & road start at row 84 
 DASHTOP equ 168		; dashboard starts / road end at row 167
 
+;=====PHASE 2 constants
+KEYC       equ 255
+
 start:
         mov  ax, 0013h			; set vga 13h mode
         int  10h
@@ -44,24 +47,13 @@ start:
         cld
 
         call set_palette
-        call draw_background
-        call draw_trees
-        call draw_clouds
-        call draw_road
-        call draw_cars
-		
-		call draw_bonnet
-        call draw_vents
-        call draw_hud_panel
-        call draw_time_bar
-
-		call draw_speed_box
-        call draw_fuel_bar
-        call draw_wheel
-        call draw_texts    
+        call init_phase2
+        call render_scene
+        call present
 		
         mov  ah, 0      ; wait for a key
         int  16h
+
 
         mov  ax, 0003h   ; switch back to standard text mode
         int  10h
@@ -73,7 +65,30 @@ start:
 
 ;===================================================
 
-hline:	; draw one horizontal line
+hline:
+        push bx
+        push si
+        cmp  dx, 200
+        jae  .done
+        or   bx, bx
+        jns  .lok
+        add  si, bx
+        xor  bx, bx
+.lok:   push cx
+        mov  cx, 320
+        sub  cx, bx
+        cmp  si, cx
+        jle  .rok
+        mov  si, cx
+.rok:   pop  cx
+        cmp  si, 0
+        jle  .done
+        call hline_raw
+.done:  pop  si
+        pop  bx
+        ret
+
+hline_raw:	; draw one horizontal line
 
         push cx			; bx = col x
         push di			; dx = row y
@@ -97,11 +112,12 @@ hline:	; draw one horizontal line
 
 ;===============================================================
 fill_rect:   ; draw a filled rectangle
+        jcxz .exit
 
 .row:   call hline        ; al = colour
         inc  dx				; bx = starting col x
         loop .row			; dx = starting row y
-        ret                 ; si = width of rect
+.exit:  ret                 ; si = width of rect
 							; cx = height of rect
 							
 							
@@ -178,14 +194,11 @@ draw_digit:
 ;===============================================
 print_at:
         mov  ah, 2              ; set cursor position
-        mov  bh, 0
-        int  10h
+        call set_cursor
 .next:  lodsb                   ; al = next cahr
         cmp  al, 0
         je   .done
-        mov  ah, 0Eh 
-        mov  bh, 0
-        int  10h
+        call put_char
         jmp  .next
 .done:  ret
 		
@@ -334,6 +347,7 @@ draw_road:   ; strats at row 84 ends at row 167
         add  ax, si
         add  ax, ROADBASE
         mov  [rw], ax
+
 
         mov  ax, [dyv]
         shr  ax, 5
@@ -626,7 +640,7 @@ draw_speed_box:
         mov  cx, 18
         call fill_rect
 
-        mov  al, 0              ; "078"
+        mov  al, 0         ; "078"
         mov  ah, DIGIT
         mov  bx, 108
         mov  dx, 174
@@ -796,6 +810,176 @@ draw_texts:
         ret
 		
 		
+;=== PHASE 2
+
+init_phase2:
+        mov  ax, 1130h          ; 8x8 ROM font
+        mov  bh, 3
+        int  10h
+        mov  [font_off], bp
+        mov  [font_seg], es
+        mov  ax, cs
+        add  ax, 1000h
+        mov  [back_seg], ax
+        mov  es, [back_seg]     ; es=back buffer for all drawing
+        ret
+
+;===================================================
+render_scene:
+        call draw_background
+        call draw_trees
+        call draw_clouds
+        call draw_road
+        call draw_cars
+
+        call draw_bonnet
+        call draw_vents
+        call draw_hud_panel
+        call draw_time_bar
+
+        call draw_speed_box
+        call draw_fuel_bar
+        call draw_wheel
+        call draw_texts
+        ret
+
+;=============================================
+present:  ;  copy the back buffer to the screen (A000)
+        mov  dx, 3DAh 
+.w1:    in   al, dx
+        test al, 8
+        jnz  .w1
+.w2:    in   al, dx
+        test al, 8
+        jz   .w2
+        push ds
+        push es
+        mov  ax, 0A000h
+        mov  es, ax
+        mov  ax, [back_seg]
+        mov  ds, ax
+        xor  si, si
+        xor  di, di
+        mov  cx, 32000
+        rep  movsw
+        pop  es
+        pop  ds
+        ret
+
+;============================================================
+; TEXT  (8x8 ROM font)
+
+set_cursor:
+        push ax
+        mov  al, dl
+        xor  ah, ah
+        shl  ax, 1
+        shl  ax, 1
+        shl  ax, 1
+        mov  [txt_x], ax
+        mov  al, dh
+        xor  ah, ah
+        shl  ax, 1
+        shl  ax, 1
+        shl  ax, 1
+        mov  [txt_y], ax
+        mov  [txt_c], bl
+        pop  ax
+        ret
+
+; aL = character
+put_char:
+        push bx
+        push dx
+        mov  bx, [txt_x]
+        mov  dx, [txt_y]
+        call draw_char
+        add  word [txt_x], 8
+        pop  dx
+        pop  bx
+        ret
+
+;============================================
+draw_char:
+        push ax
+        push bx
+        push cx
+        push dx
+        push si
+        push di
+        push ds
+        xor  ah, ah
+        mov  cl, 3
+        shl  ax, cl
+        mov  si, [font_off]
+        add  si, ax
+        mov  di, dx
+        mov  cl, 6
+        shl  di, cl
+        mov  cx, di
+        shl  di, 1
+        shl  di, 1
+        add  di, cx
+        add  di, bx
+        mov  dl, [txt_c] 
+        mov  bh, 8              ; 8 rows
+        mov  ax, [font_seg]
+        mov  ds, ax 
+.row:   
+		lodsb
+        mov  cx, 8
+.bit:   shl  al, 1
+        jnc  .off
+        mov  [es:di], dl
+.off:   inc  di
+        loop .bit
+        add  di, 312            ; next row
+        dec  bh
+        jnz  .row
+        pop  ds
+        pop  di
+        pop  si
+        pop  dx
+        pop  cx
+        pop  bx
+        pop  ax
+        ret
+
+;====================================================
+draw_text:
+.next:  lodsb
+        test al, al
+        jz   .done
+        mov  bx, [txt_x]
+        mov  dx, [txt_y]
+        call draw_char
+        add  word [txt_x], 8
+        jmp  .next
+.done:  ret
+;==================================================
+draw_num:
+        push bx
+        push dx
+        push di
+        push si
+        mov  di, numbuf+5
+        mov  byte [di], 0
+        mov  bx, 10
+.d:     xor  dx, dx
+        div  bx                 ; dx=next digit
+        add  dl, '0'
+        dec  di
+        mov  [di], dl
+        test ax, ax
+        jnz  .d
+        mov  si, di
+        call draw_text
+        pop  si
+        pop  di
+        pop  dx
+        pop  bx
+        ret
+
 
 ; ============================================================
 ; data
@@ -876,3 +1060,14 @@ s_kmh   db 'km/h', 0
 s_fuel  db 'FUEL', 0
 s_e     db 'E', 0
 s_f     db 'F', 0
+
+;===========================================================
+; PHASE 2 data
+
+txt_x   dw 0
+txt_y   dw 0
+txt_c   db 0
+numbuf  db 0, 0, 0, 0, 0, 0
+font_off dw 0
+font_seg dw 0
+back_seg dw 0
