@@ -37,6 +37,10 @@ DASHTOP equ 168		; dashboard starts / road end at row 167
 
 ;=====PHASE 2 constants
 KEYC       equ 255
+MAXSPEED   equ 120
+ACCEL      equ 2
+BRAKE      equ 4
+MAXREV     equ 10
 
 start:
         mov  ax, 0013h			; set vga 13h mode
@@ -48,12 +52,16 @@ start:
 
         call set_palette
         call init_phase2
+        call reset_level
         call render_scene
         call present
 		
         mov  ah, 0      ; wait for a key
         int  16h
 
+        call install_kbd
+        call highway_level
+        call remove_kbd
 
         mov  ax, 0003h   ; switch back to standard text mode
         int  10h
@@ -627,6 +635,7 @@ draw_time_bar:
 
 ;====================================================
 draw_speed_box:
+        call calc_speed_digits
         mov  al, LGRAY          ; border
         mov  bx, 92
         mov  dx, 172
@@ -640,22 +649,29 @@ draw_speed_box:
         mov  cx, 18
         call fill_rect
 
-        mov  al, 0         ; "078"
+        mov  al, [sp_h]         ; "078"
         mov  ah, DIGIT
         mov  bx, 108
         mov  dx, 174
         call draw_digit
-        mov  al, 7
+        mov  al, [sp_t]
         mov  ah, DIGIT
         mov  bx, 122
         mov  dx, 174
         call draw_digit
-        mov  al, 8
+        mov  al, [sp_o]
         mov  ah, DIGIT
         mov  bx, 136
         mov  dx, 174
         call draw_digit
-        ret
+        cmp  word [speed], 0
+        jge  .noR
+        mov  word [txt_x], 148
+        mov  word [txt_y], 178
+        mov  byte [txt_c], RED
+        mov  si, s_r
+        call draw_text
+.noR:   ret
 
 ;=======================================================
 draw_fuel_bar:
@@ -881,6 +897,168 @@ render_scene:
         call draw_texts
         ret
 
+
+;============================================================
+highway_level:
+        call get_tick
+        mov  [last_tick], ax
+.loop:
+        call get_tick           ; ax =tick counter
+        mov  bx, ax
+        sub  ax, [last_tick]
+        jz   .loop 
+        cmp  ax, 4
+        jbe  .ok
+        mov  ax, 4
+.ok:    mov  [last_tick], bx
+        mov  cx, ax 
+.step:  push cx
+        call update_game
+        pop  cx
+        cmp  word [state], 0
+        jne  .over
+        loop .step
+        call render_scene 
+        call present
+        jmp  .loop
+.over:
+        ret
+
+;======================================================
+reset_level:
+        mov  word [speed], 0
+        mov  word [drag], 0
+        mov  word [state], 0
+        ret
+;==========================================================
+update_game:
+        test byte [keys+01h], 1         ; esc
+        jz   .noesc
+        mov  word [state], 4
+        ret
+.noesc:
+
+        ; speed
+        mov  ax, [speed]
+        test byte [keys+39h], 1         ; Space
+        jnz  .brake
+        test byte [keys+48h], 1         ; Up arrow
+        jnz  .accel
+        test byte [keys+50h], 1         ; Down arrow
+        jnz  .down
+        jmp  .coast
+.brake:                                 ; slow down to 0
+        cmp  ax, 0
+        je   .spd_done
+        jl   .brk_neg
+        sub  ax, BRAKE
+        jns  .spd_done
+        xor  ax, ax
+        jmp  .spd_done
+.brk_neg:
+        add  ax, BRAKE
+        js   .spd_done
+        xor  ax, ax
+        jmp  .spd_done
+.accel:
+        add  ax, ACCEL
+        cmp  ax, MAXSPEED
+        jle  .spd_done
+        mov  ax, MAXSPEED
+        jmp  .spd_done
+.down:
+        cmp  ax, 0
+        jg   .coast
+        dec  ax
+        cmp  ax, -MAXREV
+        jge  .spd_done
+        mov  ax, -MAXREV
+        jmp  .spd_done
+.coast:
+        cmp  ax, 0
+        je   .spd_done
+        jl   .coast_neg
+        inc  word [drag]
+        test word [drag], 3
+        jnz  .spd_done
+        dec  ax
+        jmp  .spd_done
+.coast_neg:
+        inc  ax
+.spd_done:
+        mov  [speed], ax
+
+.still:
+
+        ret
+
+; ============================================================
+; INT 9
+isr9:
+        push ax
+        push bx
+        push ds
+        push cs
+        pop  ds
+        in   al, 60h            ; scancode
+        cmp  al, 0E0h
+        je   .ack
+        mov  bl, al
+        and  bl, 7Fh
+        xor  bh, bh 
+        test al, 80h
+        jnz  .up
+        cmp  byte [keys+bx], 0
+        jne  .ack          
+        mov  byte [keys+bx], 1
+        mov  [lastkey], al
+        jmp  .ack
+.up:    mov  byte [keys+bx], 0
+.ack:   in   al, 61h 
+        mov  ah, al
+        or   al, 80h
+        out  61h, al
+        mov  al, ah
+        out  61h, al
+        mov  al, 20h            ; end of interrupt for the PIC
+        out  20h, al
+        pop  ds
+        pop  bx
+        pop  ax
+        iret
+
+install_kbd:     ; hook
+        mov  ax, 3509h  
+        int  21h
+        mov  [old9_off], bx
+        mov  [old9_seg], es
+        mov  dx, isr9
+        mov  ax, 2509h 
+        int  21h
+        mov  es, [back_seg]
+        ret
+
+remove_kbd:      ; unhook
+        mov  dx, [old9_off]
+        mov  ax, [old9_seg]
+        push ds
+        mov  ds, ax
+        mov  ax, 2509h  
+        int  21h
+        pop  ds
+        ret
+
+;==========================================
+get_tick:
+        push cx
+        push dx
+        xor  ah, ah
+        int  1Ah
+        mov  ax, dx
+        pop  dx
+        pop  cx
+        ret
+
 ;=============================================
 present:  ;  copy the back buffer to the screen (A000)
         mov  dx, 3DAh 
@@ -902,6 +1080,23 @@ present:  ;  copy the back buffer to the screen (A000)
         rep  movsw
         pop  es
         pop  ds
+        ret
+
+;======================================
+calc_speed_digits:
+        mov  ax, [speed]
+        test ax, ax
+        jns  .pos
+        neg  ax
+.pos:   xor  dx, dx
+        mov  bx, 100
+        div  bx 
+        mov  [sp_h], al
+        mov  ax, dx
+        mov  bl, 10
+        div  bl
+        mov  [sp_t], al
+        mov  [sp_o], ah
         ret
 
 ;============================================================
@@ -1102,6 +1297,17 @@ s_f     db 'F', 0
 ;===========================================================
 ; PHASE 2 data
 
+speed     dw 0 
+drag      dw 0
+state     dw 0                  ; 0 running, 1 won, 2 time, 3 fuel, 4 wsc
+last_tick dw 0
+lastkey   db 0
+keys      times 128 db 0
+
+
+sp_h    db 0 
+sp_t    db 0
+sp_o    db 0
 txt_x   dw 0
 txt_y   dw 0
 txt_c   db 0
@@ -1110,3 +1316,9 @@ font_off dw 0
 font_seg dw 0
 back_seg dw 0 
 wheel_seg dw 0
+old9_off dw 0                   ; old keyboard int
+old9_seg dw 0
+
+
+
+s_r     db 'R', 0
