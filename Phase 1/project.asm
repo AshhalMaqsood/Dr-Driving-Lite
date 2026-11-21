@@ -41,6 +41,7 @@ MAXSPEED   equ 120
 ACCEL      equ 2
 BRAKE      equ 4
 MAXREV     equ 10
+LATSTEP    equ 2
 
 start:
         mov  ax, 0013h			; set vga 13h mode
@@ -356,6 +357,16 @@ draw_road:   ; strats at row 84 ends at row 167
         add  ax, ROADBASE
         mov  [rw], ax
 
+        push dx
+        mov  bx, 8
+        sub  bx, [lat]
+        mov  ax, [rw]
+        imul bx
+        mov  bx, 12
+        idiv bx
+        add  ax, 160
+        mov  [road_cx], ax
+        pop  dx
 
         mov  ax, [dyv]
         shr  ax, 5
@@ -364,7 +375,7 @@ draw_road:   ; strats at row 84 ends at row 167
 
         ; road inner body
         mov  al, ROAD
-        mov  bx, 160
+        mov  bx, [road_cx]
         sub  bx, [rw]
         mov  si, [rw]
         shl  si, 1
@@ -372,12 +383,12 @@ draw_road:   ; strats at row 84 ends at row 167
         call hline
 
         ; white edge lines left, right
-        mov  bx, 160
+        mov  bx, [road_cx]
         sub  bx, [rw]
         mov  si, [thk]
         mov  al, WHITE
         call hline
-        mov  bx, 160
+        mov  bx, [road_cx]
         add  bx, [rw]
         sub  bx, [thk]
         inc  bx
@@ -399,6 +410,10 @@ draw_road:   ; strats at row 84 ends at row 167
         xor  dx, dx
         div  bx
         pop  dx
+        mov  bx, [scroll]
+        mov  cl, 8
+        shr  bx, cl
+        add  ax, bx
         test ax, 16
         jnz  .skip
 .lane:
@@ -407,12 +422,12 @@ draw_road:   ; strats at row 84 ends at row 167
         div  bl
         xor  ah, ah
         mov  [lw], ax
-        mov  bx, 160
+        mov  bx, [road_cx]
         sub  bx, [lw]
         mov  si, [thk]
         mov  al, WHITE
         call hline
-        mov  bx, 160
+        mov  bx, [road_cx]
         add  bx, [lw]
         mov  si, [thk]
         mov  al, WHITE
@@ -927,8 +942,13 @@ highway_level:
 ;======================================================
 reset_level:
         mov  word [speed], 0
+        mov  word [lat], 8
+        mov  word [tlane], 1
+        mov  word [scroll], 0
         mov  word [drag], 0
         mov  word [state], 0
+        mov  byte [ev_left], 0
+        mov  byte [ev_right], 0
         ret
 ;==========================================================
 update_game:
@@ -937,6 +957,35 @@ update_game:
         mov  word [state], 4
         ret
 .noesc:
+        ; lane change
+        cmp  byte [ev_left], 0
+        je   .noleft
+        mov  byte [ev_left], 0
+        cmp  word [tlane], 0
+        je   .noleft
+        dec  word [tlane]
+.noleft:
+        cmp  byte [ev_right], 0
+        je   .noright
+        mov  byte [ev_right], 0
+        cmp  word [tlane], 2
+        je   .noright
+        inc  word [tlane]
+.noright:
+        ; slide the car
+        mov  ax, [tlane]
+        mov  cl, 3
+        shl  ax, cl                     ; target = lane * 8
+        mov  bx, [lat]
+        cmp  bx, ax
+        je   .latdone
+        jl   .latup
+        sub  bx, LATSTEP
+        jmp  .latstore
+.latup: add  bx, LATSTEP
+.latstore:
+        mov  [lat], bx
+.latdone:
 
         ; speed
         mov  ax, [speed]
@@ -988,6 +1037,13 @@ update_game:
 .spd_done:
         mov  [speed], ax
 
+        ; distance, road scroll and fuel
+        test ax, ax
+        jz   .still
+        mov  ax, [speed]
+        mov  cl, 6
+        shl  ax, cl
+        add  [scroll], ax
 .still:
 
         ret
@@ -1012,6 +1068,12 @@ isr9:
         jne  .ack          
         mov  byte [keys+bx], 1
         mov  [lastkey], al
+        cmp  al, 4Bh            ; Left
+        jne  .nl
+        mov  byte [ev_left], 1
+.nl:    cmp  al, 4Dh            ; Right
+        jne  .ack
+        mov  byte [ev_right], 1
         jmp  .ack
 .up:    mov  byte [keys+bx], 0
 .ack:   in   al, 61h 
@@ -1298,13 +1360,19 @@ s_f     db 'F', 0
 ; PHASE 2 data
 
 speed     dw 0 
+lat       dw 8
+tlane     dw 1
+scroll    dw 0
 drag      dw 0
 state     dw 0                  ; 0 running, 1 won, 2 time, 3 fuel, 4 wsc
 last_tick dw 0
+ev_left   db 0
+ev_right  db 0
 lastkey   db 0
 keys      times 128 db 0
 
 
+road_cx dw 0
 sp_h    db 0 
 sp_t    db 0
 sp_o    db 0
