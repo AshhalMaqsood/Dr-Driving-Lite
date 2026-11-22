@@ -42,6 +42,9 @@ ACCEL      equ 2
 BRAKE      equ 4
 MAXREV     equ 10
 CARSPEED   equ 25 
+CRASH_PEN  equ 50
+CRASH_TICKS equ 14
+LEVEL_M    equ 1000
 LATSTEP    equ 2
 NCARS      equ 4
 SPACING    equ 40*128
@@ -811,12 +814,21 @@ draw_texts:
         mov  bl, WHITE
         mov  si, s_dist
         call print_at
+        mov  ax, [metres]
+        cmp  ax, LEVEL_M
+        jbe  .m_ok
+        mov  ax, LEVEL_M
+.m_ok:  call draw_num
+        mov  si, s_dist2
+        call draw_text
 
         mov  dh, 1              ; Score
         mov  dl, 4
         mov  bl, YELLOW
         mov  si, s_score
         call print_at
+        mov  ax, [score]
+        call draw_num
 
         mov  dh, 1              ; Time
         mov  dl, 0
@@ -919,6 +931,10 @@ render_scene:
         call draw_fuel_bar
         call blit_wheel
         call draw_texts
+        cmp  word [crash_t], 0
+        je   .nocrash
+        call draw_crash
+.nocrash:
         ret
 
 
@@ -953,7 +969,13 @@ reset_level:
         mov  word [speed], 0
         mov  word [lat], 8
         mov  word [tlane], 1
+        mov  word [dist_lo], 0
+        mov  word [dist_hi], 0
+        mov  word [metres], 0
+        mov  word [maxm], 0
+        mov  word [score], 0
         mov  word [scroll], 0
+        mov  word [crash_t], 0
         mov  word [drag], 0
         mov  word [state], 0
         mov  byte [ev_left], 0
@@ -1062,11 +1084,36 @@ update_game:
         ; distance, road scroll and fuel
         test ax, ax
         jz   .still
+        mov  bx, 5
+        imul bx
+        add  [dist_lo], ax
+        adc  [dist_hi], dx
+        jns  .distok
+        mov  word [dist_lo], 0
+        mov  word [dist_hi], 0
+.distok:
         mov  ax, [speed]
         mov  cl, 6
         shl  ax, cl
         add  [scroll], ax
 .still:
+        ; metres and score
+        mov  ax, [dist_lo]
+        mov  dx, [dist_hi]
+        mov  bx, 320
+        div  bx
+        mov  [metres], ax
+        cmp  ax, [maxm]
+        jbe  .noscore
+        mov  bx, ax
+        sub  bx, [maxm]
+        add  [score], bx
+        mov  [maxm], ax
+.noscore:
+        cmp  word [crash_t], 0
+        je   .nocr
+        dec  word [crash_t]
+.nocr:
         ; traffic
         xor  si, si 
         mov  bp, NCARS
@@ -1080,7 +1127,15 @@ update_game:
         jl   .respawn 
         cmp  ax, ZHIT
         jg   .nextcar
-        jmp  .nextcar
+        mov  ax, [car_l+si] 
+        mov  cl, 3
+        shl  ax, cl  
+        sub  ax, [lat] 
+        jns  .gap
+        neg  ax
+.gap:   cmp  ax, 6
+        jge  .nextcar 
+        call crash
 .respawn:
         add  word [car_z+si], NCARS*SPACING 
         mov  bx, [patidx]
@@ -1097,6 +1152,17 @@ update_game:
         dec  bp
         jnz  .car
 
+        ret
+
+;=====================================================
+crash:
+        mov  word [speed], 0
+        mov  ax, [score]
+        sub  ax, CRASH_PEN
+        jae  .ok
+        xor  ax, ax
+.ok:    mov  [score], ax
+        mov  word [crash_t], CRASH_TICKS
         ret
 
 ; ============================================================
@@ -1419,6 +1485,24 @@ draw_text:
         add  word [txt_x], 8
         jmp  .next
 .done:  ret
+
+;============================================
+draw_center:
+        push si
+        xor  cx, cx
+.len:   cmp  byte [si], 0
+        je   .got
+        inc  si
+        inc  cx
+        jmp  .len
+.got:   pop  si
+        shl  cx, 1
+        shl  cx, 1
+        mov  ax, 160
+        sub  ax, cx
+        mov  [txt_x], ax
+        call draw_text
+        ret
 ;==================================================
 draw_num:
         push bx
@@ -1441,6 +1525,26 @@ draw_num:
         pop  di
         pop  dx
         pop  bx
+        ret
+
+;====================================
+draw_crash:
+        mov  al, RED
+        mov  bx, 100
+        mov  dx, 104
+        mov  si, 120
+        mov  cx, 22
+        call fill_rect
+        mov  al, BLACK
+        mov  bx, 102
+        mov  dx, 106
+        mov  si, 116
+        mov  cx, 18
+        call fill_rect
+        mov  byte [txt_c], WHITE
+        mov  word [txt_y], 111
+        mov  si, s_crash
+        call draw_center
         ret
 
 
@@ -1517,8 +1621,8 @@ seg_rects:
         db 0,  1, 2, 7          ; f  upper left
         db 1,  7, 8, 2          ; g  middle
 		
-s_dist  db 'DIST 420 / 1000 m', 0
-s_score db 'SCORE 4703', 0
+s_dist  db 'DIST ', 0
+s_score db 'SCORE ', 0
 s_time  db 'Time', 0
 s_kmh   db 'km/h', 0
 s_fuel  db 'FUEL', 0
@@ -1531,7 +1635,13 @@ s_f     db 'F', 0
 speed     dw 0 
 lat       dw 8
 tlane     dw 1
+dist_lo   dw 0
+dist_hi   dw 0
+metres    dw 0
+maxm      dw 0
+score     dw 0
 scroll    dw 0
+crash_t   dw 0
 patidx    dw 0
 drag      dw 0
 state     dw 0                  ; 0 running, 1 won, 2 time, 3 fuel, 4 wsc
@@ -1570,4 +1680,6 @@ old9_seg dw 0
 
 
 
+s_dist2 db ' / 1000 m', 0
 s_r     db 'R', 0
+s_crash db 'CRASH!  -50', 0
