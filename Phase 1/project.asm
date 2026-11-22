@@ -41,7 +41,13 @@ MAXSPEED   equ 120
 ACCEL      equ 2
 BRAKE      equ 4
 MAXREV     equ 10
+CARSPEED   equ 25 
 LATSTEP    equ 2
+NCARS      equ 4
+SPACING    equ 40*128
+ZHIT       equ 8*128
+ZPASS      equ 3*128
+PATLEN     equ 9 
 
 start:
         mov  ax, 0013h			; set vga 13h mode
@@ -440,8 +446,11 @@ draw_road:   ; strats at row 84 ends at row 167
 
 ;=============================================
 draw_cars:
+        call place_cars
         mov  di, cars
-        mov  bp, 3
+        mov  bp, [nvis]
+        test bp, bp
+        jz   .done
 .next:
         mov  ax, [di]
         mov  [car_x], ax
@@ -457,7 +466,7 @@ draw_cars:
         add  di, 10
         dec  bp
         jnz  .next
-        ret
+.done:  ret
 
 ;============================================
 draw_one_car:
@@ -949,6 +958,19 @@ reset_level:
         mov  word [state], 0
         mov  byte [ev_left], 0
         mov  byte [ev_right], 0
+        mov  word [patidx], NCARS
+        xor  si, si
+        mov  bp, NCARS
+.car:   mov  ax, [init_z+si]
+        mov  [car_z+si], ax
+        mov  bx, si
+        shr  bx, 1
+        mov  al, [pat+bx]
+        xor  ah, ah
+        mov  [car_l+si], ax
+        add  si, 2
+        dec  bp
+        jnz  .car
         ret
 ;==========================================================
 update_game:
@@ -1045,6 +1067,35 @@ update_game:
         shl  ax, cl
         add  [scroll], ax
 .still:
+        ; traffic
+        xor  si, si 
+        mov  bp, NCARS
+.car:
+        mov  ax, [speed]
+        add  ax, CARSPEED
+        shl  ax, 1
+        sub  [car_z+si], ax
+        mov  ax, [car_z+si]
+        cmp  ax, ZPASS
+        jl   .respawn 
+        cmp  ax, ZHIT
+        jg   .nextcar
+        jmp  .nextcar
+.respawn:
+        add  word [car_z+si], NCARS*SPACING 
+        mov  bx, [patidx]
+        mov  al, [pat+bx]
+        xor  ah, ah
+        mov  [car_l+si], ax
+        inc  bx
+        cmp  bx, PATLEN
+        jb   .patok
+        xor  bx, bx
+.patok: mov  [patidx], bx
+.nextcar:
+        add  si, 2
+        dec  bp
+        jnz  .car
 
         ret
 
@@ -1160,6 +1211,123 @@ calc_speed_digits:
         mov  [sp_t], al
         mov  [sp_o], ah
         ret
+
+;============================================================
+; TRAFFIC
+
+place_cars:
+        xor  si, si
+        mov  bp, NCARS
+.clr:   mov  word [done+si], 0
+        add  si, 2
+        dec  bp
+        jnz  .clr
+        mov  word [nvis], 0
+        mov  word [outp], cars
+        mov  bp, NCARS
+.pick:
+        xor  si, si
+        mov  di, -1
+        xor  dx, dx             ; dx = its distance
+        mov  cx, NCARS
+.scan:  cmp  word [done+si], 0
+        jne  .snext
+        mov  ax, [car_z+si]
+        cmp  ax, dx
+        jle  .snext
+        mov  dx, ax
+        mov  di, si
+.snext: add  si, 2
+        loop .scan
+        cmp  di, -1
+        je   .end
+        mov  word [done+di], 1
+        call place_car_i
+        dec  bp
+        jnz  .pick
+.end:   ret
+
+;======================================
+place_car_i:
+        mov  bx, [car_z+di]
+        cmp  bx, 768
+        jl   .hide
+        mov  ax, 61440
+        xor  dx, dx
+        div  bx
+        cmp  ax, 5
+        jb   .hide
+        mov  [dyv], ax
+        mov  bx, ax
+        shr  bx, 1
+        mov  si, ax
+        shr  si, 1
+        shr  si, 1
+        add  ax, bx
+        add  ax, si
+        add  ax, ROADBASE
+		
+		
+        mov  [rw], ax
+        mov  bx, ax
+        shl  ax, 1
+        shl  ax, 1
+        shl  ax, 1
+        add  ax, bx
+        mov  cl, 5
+        shr  ax, cl
+        cmp  ax, 4
+        jae  .w_ok
+        mov  ax, 4
+.w_ok:  mov  [car_w], ax
+        mov  bx, ax
+        shl  ax, 1
+        add  ax, bx
+        shr  ax, 1
+        shr  ax, 1
+        mov  [car_h], ax
+        mov  ax, HORIZON 
+        add  ax, [dyv]
+        sub  ax, [car_h]
+        mov  [car_y], ax
+		
+		
+        mov  ax, [car_l+di]     ; centre x
+        shl  ax, 1
+        shl  ax, 1
+        shl  ax, 1              ; lane * 8
+        sub  ax, [lat]
+        imul word [rw] 
+        mov  bx, 12
+        idiv bx
+        add  ax, 160
+        mov  bx, [car_w]
+        shr  bx, 1
+        sub  ax, bx 
+		
+		
+        mov  [car_x], ax
+        mov  bx, di
+        shr  bx, 1
+        mov  al, [car_col+bx]   ; every car has its own colour
+        xor  ah, ah
+        mov  [car_c], ax
+        mov  bx, [outp]
+        mov  ax, [car_x]
+        mov  [bx], ax
+        mov  ax, [car_y]
+        mov  [bx+2], ax
+        mov  ax, [car_w]
+		
+		
+        mov  [bx+4], ax
+        mov  ax, [car_h]
+        mov  [bx+6], ax
+        mov  ax, [car_c]
+        mov  [bx+8], ax
+        add  word [outp], 10
+        inc  word [nvis]
+.hide:  ret
 
 ;============================================================
 ; TEXT  (8x8 ROM font)
@@ -1333,6 +1501,7 @@ cars:
         dw 175,   93,    7,    6,    CCYAN
         dw 128,  100,   12,    9,    CBLUE
         dw 199,  120,   22,   15,    LGRAY
+        dw 0,      0,    0,    0,    0
 		
 ; 7-segment data
 seg_masks:
@@ -1363,6 +1532,7 @@ speed     dw 0
 lat       dw 8
 tlane     dw 1
 scroll    dw 0
+patidx    dw 0
 drag      dw 0
 state     dw 0                  ; 0 running, 1 won, 2 time, 3 fuel, 4 wsc
 last_tick dw 0
@@ -1370,6 +1540,17 @@ ev_left   db 0
 ev_right  db 0
 lastkey   db 0
 keys      times 128 db 0
+
+; traffic
+car_z     dw 0, 0, 0, 0 
+car_l     dw 0, 0, 0, 0
+done      dw 0, 0, 0, 0
+init_z    dw 150*128, 110*128, 70*128, 30*128
+
+pat       db 0, 2, 1, 0, 2, 0, 1, 2, 1
+car_col   db CBLUE, CCYAN, LGRAY, YELLOW
+nvis      dw 0
+outp      dw 0
 
 
 road_cx dw 0
