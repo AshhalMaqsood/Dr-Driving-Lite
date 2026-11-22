@@ -45,6 +45,11 @@ CARSPEED   equ 25
 CRASH_PEN  equ 50
 CRASH_TICKS equ 14
 LEVEL_M    equ 1000
+TIME_PX    equ 118
+TIME_DIV   equ 14
+TIME_MAX   equ TIME_PX*TIME_DIV
+FUEL_MAX   equ 60*256
+LOW_FUEL   equ 15
 LATSTEP    equ 2
 NCARS      equ 4
 SPACING    equ 40*128
@@ -634,6 +639,7 @@ draw_hud_panel:
 
 ;===================================================
 draw_time_bar:
+        call calc_time
         mov  al, DGRAY          ; frame
         mov  bx, 7
         mov  dx, 21
@@ -648,16 +654,21 @@ draw_time_bar:
         call fill_rect
         mov  al, RED            ; 2/3 of the bar is still full
         mov  bx, 8
-        mov  dx, 60
+        mov  dx, 140
+        sub  dx, [tpx]
         mov  si, 6
-        mov  cx, 80
+        mov  cx, [tpx]
         call fill_rect
+        cmp  word [tpx], 0
+        je   .nomark
         mov  al, WHITE          ;  marker at the top of the red part
         mov  bx, 7
-        mov  dx, 59
+        mov  dx, 139
+        sub  dx, [tpx]
         mov  si, 8
         mov  cx, 1
         call fill_rect
+.nomark:
         ret
 
 ;====================================================
@@ -702,6 +713,7 @@ draw_speed_box:
 
 ;=======================================================
 draw_fuel_bar:
+        call calc_fuel
         mov  al, LGRAY
         mov  bx, 172
         mov  dx, 178
@@ -714,16 +726,16 @@ draw_fuel_bar:
         mov  si, 60
         mov  cx, 9
         call fill_rect
-        mov  al, FUELG          ; half of 60 = 30 px, light top part
+        mov  al, [fc1]          ; half of 60 = 30 px, light top part
         mov  bx, 173
         mov  dx, 179
-        mov  si, 30
+        mov  si, [fpx]
         mov  cx, 4
         call fill_rect
-        mov  al, FUELG2         ; darker lower part
+        mov  al, [fc2]         ; darker lower part
         mov  bx, 173
         mov  dx, 183
-        mov  si, 30
+        mov  si, [fpx]
         mov  cx, 5
         call fill_rect
 		
@@ -823,7 +835,7 @@ draw_texts:
         call draw_text
 
         mov  dh, 1              ; Score
-        mov  dl, 4
+        mov  dl, 6
         mov  bl, YELLOW
         mov  si, s_score
         call print_at
@@ -962,6 +974,12 @@ highway_level:
         call present
         jmp  .loop
 .over:
+        call render_scene
+        call draw_end_msg
+        call present
+        mov  byte [lastkey], 0
+.wait:  cmp  byte [lastkey], 0  ; wait for any key
+        je   .wait
         ret
 
 ;======================================================
@@ -974,6 +992,8 @@ reset_level:
         mov  word [metres], 0
         mov  word [maxm], 0
         mov  word [score], 0
+        mov  word [time_left], TIME_MAX
+        mov  word [fuel], FUEL_MAX
         mov  word [scroll], 0
         mov  word [crash_t], 0
         mov  word [drag], 0
@@ -1096,6 +1116,22 @@ update_game:
         mov  cl, 6
         shl  ax, cl
         add  [scroll], ax
+        mov  ax, [speed]
+        test ax, ax
+        jns  .abs
+        neg  ax
+.abs:   xor  dx, dx
+        mov  bx, 8
+        div  bx 
+        add  ax, 3
+        cmp  [fuel], ax
+        jbe  .empty
+        sub  [fuel], ax
+        jmp  .still
+.empty: 
+	mov  word [fuel], 0
+	
+	
 .still:
         ; metres and score
         mov  ax, [dist_lo]
@@ -1110,6 +1146,7 @@ update_game:
         add  [score], bx
         mov  [maxm], ax
 .noscore:
+        dec  word [time_left]
         cmp  word [crash_t], 0
         je   .nocr
         dec  word [crash_t]
@@ -1152,6 +1189,19 @@ update_game:
         dec  bp
         jnz  .car
 
+        ; end of level 
+        cmp  word [metres], LEVEL_M
+        jae  .win
+        cmp  word [time_left], 0
+        je   .timeup
+        cmp  word [fuel], 0
+        je   .nofuel
+        ret
+.win:    mov  word [state], 1
+        ret
+.timeup: mov  word [state], 2
+        ret
+.nofuel: mov  word [state], 3
         ret
 
 ;=====================================================
@@ -1261,6 +1311,15 @@ present:  ;  copy the back buffer to the screen (A000)
         pop  ds
         ret
 
+;=================================================
+calc_time:
+        mov  ax, [time_left]
+        xor  dx, dx
+        mov  bx, TIME_DIV
+        div  bx
+        mov  [tpx], ax
+        ret
+
 ;======================================
 calc_speed_digits:
         mov  ax, [speed]
@@ -1277,6 +1336,20 @@ calc_speed_digits:
         mov  [sp_t], al
         mov  [sp_o], ah
         ret
+
+;=================================
+calc_fuel:
+        mov  ax, [fuel]
+        mov  cl, 8
+        shr  ax, cl
+        mov  [fpx], ax
+        mov  byte [fc1], FUELG
+        mov  byte [fc2], FUELG2
+        cmp  ax, LOW_FUEL
+        jae  .colok
+        mov  byte [fc1], RED
+        mov  byte [fc2], RED
+.colok: ret
 
 ;============================================================
 ; TRAFFIC
@@ -1547,6 +1620,57 @@ draw_crash:
         call draw_center
         ret
 
+;end of level message================
+draw_end_msg:
+        mov  al, WHITE
+        mov  bx, 70
+        mov  dx, 60
+        mov  si, 180
+        mov  cx, 84
+        call fill_rect
+        mov  al, BLACK
+        mov  bx, 72
+        mov  dx, 62
+        mov  si, 176
+        mov  cx, 80
+        call fill_rect
+
+        cmp  word [state], 1    ; if win = green else red
+        mov  al, GREEN
+        je   .c1
+        mov  al, RED
+.c1:    
+		
+		mov  [txt_c], al
+        mov  word [txt_y], 70
+        mov  bx, [state]
+        dec  bx
+        shl  bx, 1
+        mov  si, [msg_title+bx]
+        call draw_center
+
+        mov  byte [txt_c], WHITE
+        mov  word [txt_y], 86
+        mov  bx, [state]
+        dec  bx
+        shl  bx, 1
+        mov  si, [msg_sub+bx]
+        call draw_center
+
+        mov  byte [txt_c], YELLOW
+        mov  word [txt_y], 102
+        mov  word [txt_x], 112
+        mov  si, s_score
+        call draw_text
+        mov  ax, [score]
+        call draw_num
+
+        mov  byte [txt_c], LGRAY
+        mov  word [txt_y], 120
+        mov  si, s_anykey
+        call draw_center
+        ret
+
 
 ; ============================================================
 ; data
@@ -1640,6 +1764,8 @@ dist_hi   dw 0
 metres    dw 0
 maxm      dw 0
 score     dw 0
+time_left dw 0                  ; ticks
+fuel      dw 0
 scroll    dw 0
 crash_t   dw 0
 patidx    dw 0
@@ -1667,6 +1793,10 @@ road_cx dw 0
 sp_h    db 0 
 sp_t    db 0
 sp_o    db 0
+tpx     dw 0
+fpx     dw 0
+fc1     db 0
+fc2     db 0
 txt_x   dw 0
 txt_y   dw 0
 txt_c   db 0
@@ -1683,3 +1813,15 @@ old9_seg dw 0
 s_dist2 db ' / 1000 m', 0
 s_r     db 'R', 0
 s_crash db 'CRASH!  -50', 0
+s_anykey db 'Press any key', 0
+
+s_win   db 'LEVEL COMPLETE!', 0
+s_tout  db 'TIME UP!', 0
+s_nofuel db 'OUT OF FUEL!', 0
+s_quit  db 'LEVEL STOPPED', 0
+s_win2  db 'You reached 1000 m', 0
+s_tout2 db 'The time ran out', 0
+s_nofuel2 db 'The tank is empty', 0
+s_quit2 db 'Esc was pressed', 0
+msg_title dw s_win, s_tout, s_nofuel, s_quit
+msg_sub   dw s_win2, s_tout2, s_nofuel2, s_quit2
