@@ -57,6 +57,17 @@ ZHIT       equ 8*128
 ZPASS      equ 3*128
 PATLEN     equ 9 
 
+;=====PHASE 3 constants
+PARK_MAXSPEED equ 15            ; speed limit in the parking lot (km/h)
+PARK_SCORE equ 200              ; start score of the parking level
+BAYC       equ 2                ; colour of the bay (default dark green)
+NOBS       equ 5                ; 3 parked cars + 2 cones
+LOT_FAR    equ 8                ; rows of grass left above the lot
+BAY_NEAR   equ 14*128           ; bay starts 14 m from the start
+BAY_FAR    equ 21*128           ; bay ends 21 m from the start
+PB_LO      equ 16*128           ; the car centre must stop between these two
+PB_HI      equ 19*128           ; positions to be fully inside the bay
+
 start:
         mov  ax, 0013h			; set vga 13h mode
         int  10h
@@ -1672,6 +1683,8 @@ draw_end_msg:
         ret
 
 
+
+
 ; ============================================================
 ; data
 
@@ -1686,7 +1699,7 @@ car_h   dw 0
 car_c   dw 0
 car_t   dw 0
 
-dg_x    dw 0                    ; draw_digit work area
+dg_x    dw 0
 dg_y    dw 0
 dg_c    db 0
 dg_m    db 0
@@ -1825,3 +1838,43 @@ s_nofuel2 db 'The tank is empty', 0
 s_quit2 db 'Esc was pressed', 0
 msg_title dw s_win, s_tout, s_nofuel, s_quit
 msg_sub   dw s_win2, s_tout2, s_nofuel2, s_quit2
+
+;===========================================================
+; PHASE 3 data
+
+mode      db 0                  ; 0 highway, 1 parking
+inbay     db 0
+ppos      dw 0
+sgap      dw 0
+lit       dw 0
+lot_off   dw 0
+bay_f     dw 0
+bay_n     dw 0
+bay_cx    dw 0
+bay_hw    dw 0
+cn_i      dw 0
+cn_x      dw 0
+cn_y      dw 0
+cn_w      dw 0
+cn_h      dw 0
+cn_b      dw 0
+
+obs:
+;     lane position, position in the lot, half width, half length
+        dw  0,  16*128+64, 6, 512      ; parked car, left of the bay
+        dw 16,  16*128+64, 6, 512      ; parked car, right of the bay
+        dw  8,  28*128,    6, 512      ; parked car behind the bay
+        dw  4,  14*128,    3, 320      ; cone, left
+        dw 12,  14*128,    3, 320      ; cone, right
+
+s_mtitle db 'DR. DRIVING LITE', 0
+s_m1    db '1 - HIGHWAY (LEVEL 1)', 0
+s_m2    db '2 - PARKING (LEVEL 2)', 0
+s_m3    db 'Up: go   Space: brake', 0
+s_m4    db 'Down: reverse  Esc: quit', 0
+s_banner db 'PARKING - LEVEL 2', 0
+s_bay   db 'BAY ', 0
+s_m     db ' m', 0
+s_sensor db 'SENSOR ', 0
+s_inbay db 'IN THE BAY - STOP!', 0
+s_pwin2 db 'The car is in the bay', 0
