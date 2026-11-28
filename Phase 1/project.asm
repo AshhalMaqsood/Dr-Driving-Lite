@@ -78,16 +78,23 @@ start:
 
         call set_palette
         call init_phase2
-        call reset_level
-        call render_scene
-        call present
-		
-        mov  ah, 0      ; wait for a key
-        int  16h
+        call install_kbd        ; PHASE 3: the keyboard stays hooked for the menu and both levels
 
-        call install_kbd
+menu:
+        call draw_menu
+        call present
+        mov  byte [lastkey], 0
+.wait:  mov  al, [lastkey]
+        cmp  al, 02h            ; key 1 = highway
+        je   .highway
+        cmp  al, 01h            ; Esc = leave the game
+        jne  .wait
+        jmp  .quit
+.highway:
+        call reset_level
         call highway_level
-        call remove_kbd
+        jmp  menu               ; after a level ends the menu comes back
+.quit:  call remove_kbd
 
         mov  ax, 0003h   ; switch back to standard text mode
         int  10h
@@ -1682,6 +1689,54 @@ draw_end_msg:
         call draw_center
         ret
 
+
+;============================================================
+; PHASE 3
+
+draw_menu:
+        call draw_background
+        call draw_trees
+        call draw_clouds
+        call draw_bonnet
+        mov  al, WHITE
+        mov  bx, 40
+        mov  dx, 24
+        mov  si, 240
+        mov  cx, 108
+        call fill_rect
+        mov  al, BLACK
+        mov  bx, 42
+        mov  dx, 26
+        mov  si, 236
+        mov  cx, 104
+        call fill_rect
+        mov  al, YELLOW
+        mov  dx, 34
+        mov  si, s_mtitle
+        call menu_line
+        mov  al, WHITE
+        mov  dx, 54
+        mov  si, s_m1
+        call menu_line
+        mov  al, WHITE
+        mov  dx, 68
+        mov  si, s_m2
+        call menu_line
+        mov  al, LGRAY
+        mov  dx, 88
+        mov  si, s_m3
+        call menu_line
+        mov  al, LGRAY
+        mov  dx, 100
+        mov  si, s_m4
+        call menu_line
+        ret
+
+menu_line:                      ; al = colour, dx = row y, si = text
+        mov  [txt_c], al
+        mov  [txt_y], dx
+        call draw_center
+        ret
 
 
 
