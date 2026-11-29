@@ -1816,6 +1816,8 @@ render_parking:
         call draw_trees
         call draw_clouds
         call draw_lot
+        call park_cars
+        call draw_cones
         call draw_bonnet
         call draw_vents
         call draw_hud_panel
@@ -1967,6 +1969,109 @@ bay_geom:
         mov  bx, 3
         div  bx
         mov  [bay_hw], ax
+        ret
+
+;===========================================================
+park_cars:
+        xor  si, si
+        xor  bx, bx
+.c:     mov  ax, [obs+bx+2]
+        sub  ax, [ppos]
+        mov  [car_z+si], ax
+        mov  ax, [obs+bx]
+        mov  cl, 3
+        shr  ax, cl
+        mov  [car_l+si], ax
+        add  si, 2
+        add  bx, 8
+        cmp  si, 6
+        jb   .c
+        mov  word [car_z+6], 0
+        call draw_cars
+        ret
+
+;===========================================================
+draw_cones: 
+        mov  word [cn_i], 3*8
+.cone:  mov  si, [cn_i]
+        mov  ax, [obs+si+2]
+        sub  ax, [ppos]
+        cmp  ax, 768
+        jl   .nc
+        mov  bx, ax
+        mov  ax, 61440
+        xor  dx, dx
+        div  bx
+        mov  bp, ax
+        mov  [dyv], ax
+        call road_w
+        mov  si, [cn_i]
+        mov  ax, [obs+si]
+        call lat_to_x
+        mov  [cn_x], ax
+        mov  ax, [rw]
+        mov  bx, 9
+        mul  bx
+        mov  cl, 5
+        shr  ax, cl
+        xor  dx, dx
+        mov  bx, 3
+        div  bx
+        cmp  ax, 4
+        jae  .wok
+        mov  ax, 4
+.wok:   mov  [cn_w], ax
+        mov  bx, ax
+        shr  bx, 1
+        add  ax, bx
+        mov  [cn_h], ax 
+        xor  dx, dx
+        mov  bx, 3
+        div  bx
+        mov  [cn_b], ax         ; row of the white stripe
+        mov  ax, HORIZON
+        add  ax, [dyv]
+        sub  ax, [cn_h]
+        mov  [cn_y], ax
+        xor  bp, bp
+.cr:    mov  ax, [cn_w]
+        mov  bx, bp
+        inc  bx
+        mul  bx
+        div  word [cn_h]
+        cmp  ax, 1
+        jae  .w1
+        mov  ax, 1
+.w1:    mov  si, ax
+        shr  ax, 1
+        mov  bx, [cn_x]
+        sub  bx, ax
+        mov  dx, [cn_y]
+        add  dx, bp
+        mov  al, ORANGE
+        mov  cx, bp
+        sub  cx, [cn_b]
+        cmp  cx, 1
+        ja   .co
+        mov  al, WHITE
+.co:    call hline
+        inc  bp
+        cmp  bp, [cn_h]
+        jb   .cr
+        mov  al, DGRAY          ; base plate
+        mov  bx, [cn_w]
+        shr  bx, 1
+        neg  bx
+        add  bx, [cn_x]
+        dec  bx
+        mov  dx, [cn_y]
+        add  dx, [cn_h]
+        mov  si, [cn_w]
+        add  si, 2
+        call hline
+.nc:    add  word [cn_i], 8
+        cmp  word [cn_i], NOBS*8
+        jb   .cone
         ret
 
 
