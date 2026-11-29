@@ -1800,6 +1800,54 @@ park_update:
         dec  word [crash_t]
 .nocr:
 
+        xor  si, si
+        mov  bp, NOBS
+.ob:    mov  ax, [obs+si+2]     ; object pos
+        sub  ax, [ppos]
+        mov  bx, ax
+        jns  .a1
+        neg  ax
+.a1:    cmp  ax, [obs+si+6]
+        jge  .nxt
+        mov  ax, [obs+si]
+        sub  ax, [lat]
+        jns  .a2
+        neg  ax
+.a2:    cmp  ax, [obs+si+4] 
+        jge  .nxt
+        call crash
+        mov  ax, [obs+si+2]
+        test bx, bx
+        jle  .behind
+        sub  ax, [obs+si+6]
+        sub  ax, 64
+        jmp  .set
+.behind:
+        add  ax, [obs+si+6]
+        add  ax, 64
+.set:   mov  [ppos], ax
+.nxt:   add  si, 8
+        dec  bp
+        jnz  .ob
+
+        ; inside the bay
+        mov  byte [inbay], 0
+        cmp  word [lat], 8
+        jne  .nobay
+        mov  ax, [ppos]
+        cmp  ax, PB_LO
+        jb   .nobay
+        cmp  ax, PB_HI
+        ja   .nobay
+        mov  byte [inbay], 1
+.nobay:
+        ; end of level
+        cmp  byte [inbay], 0
+        je   .notin
+        cmp  word [speed], 0
+        jne  .notin
+        mov  word [state], 1    ; stopped fully inside
+        ret
 .notin: cmp  word [time_left], 0
         je   .timeup
         cmp  word [fuel], 0
