@@ -87,13 +87,24 @@ menu:
 .wait:  mov  al, [lastkey]
         cmp  al, 02h            ; key 1 = highway
         je   .highway
+        cmp  al, 03h            ; key 2 = parking
+        je   .parking
         cmp  al, 01h            ; Esc = leave the game
         jne  .wait
         jmp  .quit
 .highway:
+        mov  byte [mode], 0
+        mov  word [msg_sub], s_win2
         call reset_level
         call highway_level
         jmp  menu               ; after a level ends the menu comes back
+.parking:
+        mov  byte [mode], 1
+        mov  word [msg_sub], s_pwin2
+        call reset_level
+        call reset_park
+        call highway_level      ; same loop, update_game and render_scene check [mode]
+        jmp  menu
 .quit:  call remove_kbd
 
         mov  ax, 0003h   ; switch back to standard text mode
@@ -946,6 +957,10 @@ blit_wheel:            ;copy visible part of the wheel
 
 ;===================================================
 render_scene:
+        cmp  byte [mode], 0     ; phase 3
+        je   .highway
+        jmp  render_parking
+.highway:
         call draw_background
         call draw_trees
         call draw_clouds
@@ -1118,6 +1133,10 @@ update_game:
         inc  ax
 .spd_done:
         mov  [speed], ax
+        cmp  byte [mode], 0     ; phase 3
+        je   .highway
+        jmp  park_update
+.highway:
 
         ; distance, road scroll and fuel
         test ax, ax
@@ -1736,6 +1755,78 @@ menu_line:                      ; al = colour, dx = row y, si = text
         mov  [txt_c], al
         mov  [txt_y], dx
         call draw_center
+        ret
+
+;===========================================================
+reset_park:
+        mov  word [ppos], 0
+        mov  word [score], PARK_SCORE
+        mov  byte [inbay], 0
+        ret
+
+;===========================================================
+
+park_update:
+        mov  ax, [speed]
+        cmp  ax, PARK_MAXSPEED
+        jle  .spok
+        mov  ax, PARK_MAXSPEED
+        mov  [speed], ax
+.spok:  shl  ax, 1              ; position moves speed*2 units per tick
+        add  [ppos], ax
+        jns  .posok
+        mov  word [ppos], 0     ; wall behind the start
+        mov  word [speed], 0
+.posok:
+        ; fuel
+        mov  ax, [speed]
+        test ax, ax
+        jz   .fuelok
+        jns  .abs
+        neg  ax
+.abs:   xor  dx, dx
+        mov  bx, 8
+        div  bx
+        add  ax, 3
+        cmp  [fuel], ax
+        jbe  .empty
+        sub  [fuel], ax
+        jmp  .fuelok
+.empty: mov  word [fuel], 0
+.fuelok:
+        dec  word [time_left]
+        cmp  word [crash_t], 0
+        je   .nocr
+        dec  word [crash_t]
+.nocr:
+
+.notin: cmp  word [time_left], 0
+        je   .timeup
+        cmp  word [fuel], 0
+        je   .nofuel
+        ret
+.timeup: mov word [state], 2
+        ret
+.nofuel: mov word [state], 3
+        ret
+
+;===========================================================
+render_parking:
+        call draw_background
+        call draw_trees
+        call draw_clouds
+        call draw_bonnet
+        call draw_vents
+        call draw_hud_panel
+        call draw_time_bar
+        call draw_speed_box
+        call draw_fuel_bar
+        call blit_wheel
+        call draw_texts
+        cmp  word [crash_t], 0
+        je   .nocrash
+        call draw_crash
+.nocrash:
         ret
 
 
