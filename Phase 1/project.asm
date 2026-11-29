@@ -918,6 +918,7 @@ init_phase2:
         mov  [wheel_seg], ax
         mov  es, [back_seg]     ; es=back buffer for all drawing
         call make_wheel
+        call make_turns
         ret
 
 ;============================================
@@ -936,7 +937,7 @@ make_wheel:
 ;====================================================
 blit_wheel:            ;copy visible part of the wheel
         push ds
-        mov  ax, [wheel_seg]
+        call pick_wheel
         mov  ds, ax
         mov  si, 132*320+262
         mov  di, 132*320+262
@@ -1058,6 +1059,8 @@ update_game:
         cmp  byte [ev_left], 0
         je   .noleft
         mov  byte [ev_left], 0
+        cmp  word [speed], 0
+        je   .noleft
         cmp  word [tlane], 0
         je   .noleft
         dec  word [tlane]
@@ -1065,6 +1068,8 @@ update_game:
         cmp  byte [ev_right], 0
         je   .noright
         mov  byte [ev_right], 0
+        cmp  word [speed], 0
+        je   .noright
         cmp  word [tlane], 2
         je   .noright
         inc  word [tlane]
@@ -2255,6 +2260,92 @@ draw_park_hud:
 .nohint: ret
 
 
+;============================================================
+; BONUS steering wheel
+
+make_turns:
+        mov  ax, [wheel_seg]
+        add  ax, 1000h
+        mov  word [turn_dir], -1
+        call turn_wheel
+        mov  ax, [wheel_seg]
+        add  ax, 2000h
+        mov  word [turn_dir], 1
+        call turn_wheel
+        ret
+
+turn_wheel:                     ; ax = layer segment
+        push es
+        mov  es, ax
+        xor  di, di
+        mov  al, KEYC
+        mov  cx, 64000
+        rep  stosb
+        call draw_wheel
+        mov  al, KEYC           ; erase straight spokes
+        mov  bx, 271
+        mov  dx, 168
+        mov  si, 22
+        mov  cx, 5
+        call fill_rect
+        mov  bx, 298
+        mov  dx, 178
+        mov  si, 5
+        mov  cx, 22
+        call fill_rect
+        mov  ax, 88
+        imul word [turn_dir]
+        neg  ax
+        mov  [spoke_uy], ax
+        mov  word [spoke_ux], -240
+        call spoke
+        mov  ax, 88
+        imul word [turn_dir]
+        neg  ax
+        mov  [spoke_ux], ax
+        mov  word [spoke_uy], 240
+        call spoke
+        pop  es
+        ret
+
+spoke:
+        mov  bp, 10
+.t:     mov  ax, [spoke_ux]
+        imul bp
+        add  ax, 128
+        mov  cl, 8
+        sar  ax, cl
+        add  ax, 298
+        mov  bx, ax
+        mov  ax, [spoke_uy]
+        imul bp
+        add  ax, 128
+        mov  cl, 8
+        sar  ax, cl
+        add  ax, 168
+        mov  dx, ax
+        mov  al, BLACK
+        mov  si, 4
+        mov  cx, 4
+        call fill_rect
+        inc  bp
+        cmp  bp, 27
+        jbe  .t
+        ret
+
+pick_wheel:                     ; ax = layer to draw
+        mov  ax, [wheel_seg]
+        mov  bx, [tlane]
+        mov  cl, 3
+        shl  bx, cl
+        cmp  bx, [lat]
+        je   .done
+        jg   .right
+        add  ax, 1000h
+        ret
+.right: add  ax, 2000h
+.done:  ret
+
 ; ============================================================
 ; data
 
@@ -2448,3 +2539,6 @@ s_m     db ' m', 0
 s_sensor db 'SENSOR ', 0
 s_inbay db 'IN THE BAY - STOP!', 0
 s_pwin2 db 'The car is in the bay', 0
+turn_dir  dw 0
+spoke_ux  dw 0
+spoke_uy  dw 0
