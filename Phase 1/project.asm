@@ -1815,6 +1815,7 @@ render_parking:
         call draw_background
         call draw_trees
         call draw_clouds
+        call draw_lot
         call draw_bonnet
         call draw_vents
         call draw_hud_panel
@@ -1827,6 +1828,145 @@ render_parking:
         je   .nocrash
         call draw_crash
 .nocrash:
+        ret
+
+;===========================================================
+road_w:          
+        mov  ax, bp
+        mov  bx, ax
+        shr  bx, 1
+        mov  si, ax
+        shr  si, 1
+        shr  si, 1
+        add  ax, bx
+        add  ax, si
+        add  ax, ROADBASE
+        mov  [rw], ax
+        ret
+
+lat_to_x:
+        sub  ax, [lat]
+        imul word [rw]
+        mov  bx, 12
+        idiv bx
+        add  ax, 160
+        ret
+
+;===========================================================
+draw_lot:
+        mov  al, ROAD
+        xor  bx, bx
+        mov  dx, HORIZON+LOT_FAR
+        mov  si, 320
+        mov  cx, DASHTOP-HORIZON-LOT_FAR
+        call fill_rect
+
+        mov  ax, [ppos]
+        and  ax, 511
+        mov  [lot_off], ax
+        mov  bp, 1
+.ln:    mov  ax, bp
+        mov  cl, 9
+        shl  ax, cl             ; 512 * no
+        sub  ax, [lot_off] 
+        cmp  ax, 740
+        jl   .lnext
+        mov  bx, ax
+        mov  ax, 61440
+        xor  dx, dx
+        div  bx                 ; ax = rows below the horizon
+        mov  dx, ax
+        add  dx, HORIZON
+        mov  al, ROAD_DK
+        xor  bx, bx
+        mov  si, 320
+        call hline
+.lnext: inc  bp
+        cmp  bp, 9
+        jb   .ln
+
+        ; bay
+        mov  ax, BAY_FAR
+        sub  ax, [ppos]
+        cmp  ax, 740
+        jl   .nobay
+        mov  bx, ax
+        mov  ax, 61440
+        xor  dx, dx
+        div  bx
+        mov  [bay_f], ax
+        mov  ax, BAY_NEAR
+        sub  ax, [ppos]
+        cmp  ax, 740
+        jg   .nearok
+        mov  ax, 83
+        jmp  .nset
+.nearok:
+        mov  bx, ax
+        mov  ax, 61440
+        xor  dx, dx
+        div  bx
+.nset:  mov  [bay_n], ax
+        mov  bp, [bay_f]
+.brow:  call bay_geom
+        mov  al, BAYC
+        cmp  bp, [bay_f]
+        je   .edge
+        cmp  bp, [bay_n]
+        jne  .fill
+.edge:  mov  al, WHITE
+.fill:  mov  bx, [bay_cx]
+        sub  bx, [bay_hw]
+        mov  si, [bay_hw]
+        shl  si, 1
+        inc  si
+        mov  dx, bp
+        add  dx, HORIZON
+        call hline
+        mov  al, WHITE          ; side lines
+        mov  si, 2
+        call hline
+        mov  bx, [bay_cx]
+        add  bx, [bay_hw]
+        dec  bx
+        call hline
+        inc  bp
+        cmp  bp, [bay_n]
+        jbe  .brow
+
+        ; letter P in middle of  bay
+        mov  ax, [bay_n]
+        sub  ax, [bay_f]
+        cmp  ax, 9
+        jb   .nobay
+        mov  ax, [bay_n]
+        add  ax, [bay_f]
+        shr  ax, 1
+        mov  bp, ax
+        call bay_geom
+        cmp  word [bay_hw], 8
+        jb   .nobay
+        mov  ax, bp
+        add  ax, HORIZON-4
+        mov  [txt_y], ax
+        mov  ax, [bay_cx]
+        sub  ax, 4
+        mov  [txt_x], ax
+        mov  byte [txt_c], WHITE
+        mov  al, 'P'
+        call put_char
+.nobay: ret
+
+bay_geom:
+        call road_w
+        mov  ax, 8              ; ay in middle lane
+        call lat_to_x
+        mov  [bay_cx], ax
+        mov  ax, [rw]
+        xor  dx, dx
+        mov  bx, 3
+        div  bx
+        mov  [bay_hw], ax
         ret
 
 
